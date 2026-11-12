@@ -1,0 +1,961 @@
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/config.sub gcc-2.95.3/config.sub
+--- gcc-2.95.3-orig/config.sub	Wed Aug  4 01:09:26 1999
++++ gcc-2.95.3/config.sub	Thu Nov 12 12:24:22 2026
+@@ -937,7 +937,7 @@
+ 	      | -udi* | -eabi* | -lites* | -ieee* | -go32* | -aux* \
+ 	      | -cygwin* | -pe* | -psos* | -moss* | -proelf* | -rtems* \
+ 	      | -mingw32* | -linux-gnu* | -uxpv* | -beos* | -mpeix* | -udk* \
+-	      | -interix* | -uwin* )
++	      | -interix* | -uwin* | -coherent* )
+ 	# Remember, each alternative MUST END IN *, to match a version number.
+ 		;;
+ 	# EGCS LOCAL
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/Makefile.in gcc-2.95.3/gcc/Makefile.in
+--- gcc-2.95.3-orig/gcc/Makefile.in	Thu Jan 25 07:02:58 2001
++++ gcc-2.95.3/gcc/Makefile.in	Thu Nov 12 12:24:22 2026
+@@ -726,6 +726,11 @@
+    _eqsf2 _nesf2 _gtsf2 _gesf2 _ltsf2 _lesf2
+ 
+ # Library members defined in libgcc2.c.
++# NB _exit is deliberately ABSENT from LIB2FUNCS below.  libgcc2.c L_exit defines
++# an exit() that skips Coherent _finish() stdio flush, and -lgcc is searched
++# before -lc, so it would PREEMPT libc exit().  Buffered stdout would then be
++# silently lost whenever output is redirected (a tty is line-buffered, so the
++# bug is invisible interactively).  Removed for Coherent, 2026-08-27.
+ LIB2FUNCS = _muldi3 _divdi3 _moddi3 _udivdi3 _umoddi3 _negdi2 \
+      _lshrdi3 _ashldi3 _ashrdi3 _ffsdi2 \
+     _udiv_w_sdiv _udivmoddi4 _cmpdi2 _ucmpdi2 _floatdidf _floatdisf \
+@@ -733,7 +738,7 @@
+     _fixxfdi _fixunsxfdi _floatdixf _fixunsxfsi \
+     _fixtfdi _fixunstfdi _floatditf \
+     __gcc_bcmp _varargs __dummy _eprintf \
+-    _bb _shtab _clear_cache _trampoline __main _exit \
++    _bb _shtab _clear_cache _trampoline __main \
+     _ctors _pure
+ 
+ LIB2FUNCS_EH = _eh
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/config/i386/coh-crt1.s gcc-2.95.3/gcc/config/i386/coh-crt1.s
+--- gcc-2.95.3-orig/gcc/config/i386/coh-crt1.s	Wed Dec 31 17:00:00 1969
++++ gcc-2.95.3/gcc/config/i386/coh-crt1.s	Thu Nov 12 12:24:22 2026
+@@ -0,0 +1,40 @@
++	# coh-crt1.s -- C runtime startup for i386-pc-coherent.
++	#
++	# Installed as $prefix/i386-pc-coherent/lib/crt0.o and named by
++	# STARTFILE_SPEC in gcc/config/i386/coherent.h.
++	#
++	# Comments use '#'.  GNU as on i386 COFF does NOT accept '/' comments --
++	# that is the MWC as convention, and the two assemblers differ here.
++
++	.text
++	.globl	_start
++_start:
++	movl	%esp,%ebp		# [ebp+0]=argc, [ebp+4]=argv[0]
++	movl	0(%ebp),%eax		# argc
++	leal	0x8(%ebp,%eax,4),%edx	# envp = &argv[argc+1]
++	movl	%edx,environ
++	pushl	%edx			# envp
++	leal	0x4(%ebp),%edx		# argv
++	pushl	%edx
++	pushl	%eax			# argc
++	xorl	%ebp,%ebp		# terminate the backtrace chain at main
++	call	_init
++	call	main
++	addl	$12,%esp
++	pushl	%eax			# main's return value
++	call	exit			# if exit returns, fall through to _exit
++
++	.globl	_exit
++_exit:
++	# Reached by `call', so the return address already occupies the near
++	# slot the SVR3 call gate expects at [esp]; the status is at [esp+4].
++	# A hand-written entry point that is NOT called must push its own
++	# phantom slot before lcall.
++	movl	$1,%eax
++	lcall	$7,$0
++	hlt
++	nop
++	nop
++	nop
++
++	.comm	environ,4
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/config/i386/coh-crtbegin.c gcc-2.95.3/gcc/config/i386/coh-crtbegin.c
+--- gcc-2.95.3-orig/gcc/config/i386/coh-crtbegin.c	Wed Dec 31 17:00:00 1969
++++ gcc-2.95.3/gcc/config/i386/coh-crtbegin.c	Thu Nov 12 12:24:22 2026
+@@ -0,0 +1,65 @@
++/*
++ * Copyright (c) 2026 Amy Baldwin
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ * 3. Neither the name of the copyright holder nor the names of its
++ *    contributors may be used to endorse or promote products derived from
++ *    this software without specific prior written permission.
++ *
++ * This software is provided by the copyright holders and contributors "as is"
++ * and any express or implied warranties, including, but not limited to, the
++ * implied warranties of merchantability and fitness for a particular purpose
++ * are disclaimed. In no event shall the copyright holder or contributors be
++ * liable for any direct, indirect, incidental, special, exemplary, or
++ * consequential damages (including, but not limited to, procurement of
++ * substitute goods or services; loss of use, data, or profits; or business
++ * interruption) however caused and on any theory of liability, whether in
++ * contract, strict liability, or tort (including negligence or otherwise)
++ * arising in any way out of the use of this software, even if advised of the
++ * possibility of such damage.
++ */
++
++/*
++ * Coherent COFF crtbegin.o replacement.
++ *
++ * __EH_FRAME_BEGIN__ is intentionally left uninitialized (BSS, not .data).
++ * An explicit { 0,0,0,0 } initializer would place 4 bytes in .data before
++ * any libc object, shifting _iob and every other libc symbol by 4 bytes
++ * and breaking the COFF relocations that reference them.  BSS is
++ * zero-initialised by the OS at load time, so the runtime value is
++ * identical.
++ */
++char __EH_FRAME_BEGIN__[4];     /* BSS -- zero at load time, no .data bytes */
++
++void
++__main(void)
++{
++}
++
++void
++__do_global_ctors(void)
++{
++}
++
++void
++__do_global_dtors(void)
++{
++}
++
++void
++_init(void)
++{
++}
++
++void
++_fini(void)
++{
++}
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/config/i386/coherent.h gcc-2.95.3/gcc/config/i386/coherent.h
+--- gcc-2.95.3-orig/gcc/config/i386/coherent.h	Wed Dec 31 17:00:00 1969
++++ gcc-2.95.3/gcc/config/i386/coherent.h	Thu Nov 12 12:24:22 2026
+@@ -0,0 +1,287 @@
++/*
++ * Copyright (c) 2026 Amy Baldwin
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ * 3. Neither the name of the copyright holder nor the names of its
++ *    contributors may be used to endorse or promote products derived from
++ *    this software without specific prior written permission.
++ *
++ * This software is provided by the copyright holders and contributors "as is"
++ * and any express or implied warranties, including, but not limited to, the
++ * implied warranties of merchantability and fitness for a particular purpose
++ * are disclaimed. In no event shall the copyright holder or contributors be
++ * liable for any direct, indirect, incidental, special, exemplary, or
++ * consequential damages (including, but not limited to, procurement of
++ * substitute goods or services; loss of use, data, or profits; or business
++ * interruption) however caused and on any theory of liability, whether in
++ * contract, strict liability, or tort (including negligence or otherwise)
++ * arising in any way out of the use of this software, even if advised of the
++ * possibility of such damage.
++ */
++
++/* i386-pc-coherent target for GCC 2.95.3
++ *
++ * This file was back-ported from the GCC 3.2.3 cross-compiler for Coherent. Three 
++ * deviations from that version were required:
++ *
++ *  1. i386_preferred_stack_boundary_string, NOT ix86_...  (2.95.3 i386.h:268).
++ *     ix86_arch_string keeps its name (i386.h:262).
++ *  2. -falign-functions/jumps/loops DO NOT EXIST in 2.95.3.  The 2.95 spelling
++ *     is -malign-functions=N and ****N IS A LOG2 VALUE****, so the 3.2.3 header's
++ *     "-falign-functions=2" (2 BYTES) becomes -malign-functions=1 (2^1 = 2 bytes).
++ *     Copying the -falign- spelling across would be accepted-and-ignored, and our
++ *     2-byte COFF section alignment is load-bearing
++ *     (COFF_DEFAULT_SECTION_ALIGNMENT_POWER = 1 in binutils).
++ *  3. --enable-sjlj-exceptions does not exist in 2.95.3.  Harmless for a C-only
++ *     compiler built with -fno-exceptions, but the EH shield is one layer thinner
++ *     than in 3.2.3, so items 6/7 below matter more here, not less.
++ */
++
++/* 1. Predefined macros for modern C99/BSD porting 
++ *
++ * __SIZEOF_LONG_LONG__ is defined here because GCC did not gain the
++ * __SIZEOF_*__ family until 4.3, so 2.95.3 says nothing about its own type
++ * widths.  All versions of GCC that support C89 are supposed to support
++ * long long ints as a GNU extension, but that makes for some ugly guards
++ * in your int types headers. 
++ *
++ * Coherent R15 headers check for this macro since several functions were
++ * enhanced to support 64-bit int types for time_t, off_t, and more.
++ *
++ * The R15 MWC cc386 also defines this macro, so this test covers all three
++ * of our modern C compilers.
++ *
++ *
++ * ___I386__ and ___IEEE__ (THREE leading underscores) are defined here because 
++ * R15 Coherent's <common/feature.h> derives its feature-test macros from them:
++ *
++ *     #if __GNUC__ && defined (___I386__) && ! defined (_I386)
++ *     # define _I386  1
++ *     #endif
++ *     #if __GNUC__ && defined (___IEEE__) && ! defined (_IEEE)
++ *     # define _IEEE  1
++ *     #endif
++ *
++ * and feature.h's own comment records that "the MWC port of GCC defines the
++ * _I386 and _IEEE macros through the specs file".  Our port did not, so _I386
++ * stayed undefined and headers gated on it failed -- e.g. <setjmp.h> reaches
++ *     #error Do not know how much space a jmp_buf occupies
++ * because its size table is selected by "#elif _SYSV3 || _I386".  That broke
++ * the Canadian-cross build of binutils' opcodes/i386-dis.c (2026-08-27).
++ *
++ * MWC put these in the specs so that -ansi would suppress them; feature.h
++ * calls that "a little silly, since the definitions are in the implementation
++ * namespace", and we agree -- they are defined unconditionally here.
++ *
++ * NB __COHERENT__ is deliberately given no value: feature.h promotes a bare
++ * 1 to the release number (`#if __COHERENT__ == 1` -> 0x0420).
++ */
++#undef CPP_PREDEFINES
++#define CPP_PREDEFINES "-Dcoherent -D__COHERENT__ -Di386 -D__i386__ -D___I386__ -D___IEEE__ -D__SIZEOF_LONG_LONG__=8 -Asystem(coherent)"
++
++/* 2. Struct/type alignment -- both MWC cc386 and GCC 2.5.6 use 32-bit
++ * alignment for all types.  Failure to set this properly can result in
++ * trashed stack frames and segfaults.  
++ *
++ * Base i386.h uses (TARGET_ALIGN_DOUBLE ? 64 : 32).  We pin 32 because that
++ * is what both native producers were measured to do.
++ *
++ */
++#undef BIGGEST_ALIGNMENT
++#define BIGGEST_ALIGNMENT 32
++
++/* 3. Automate the Z_MAGIC text offset (0xA8) */
++#undef LINK_SPEC
++#define LINK_SPEC "-Ttext 0xA8 %{static:-Bstatic} %{!static:-Bdynamic}"
++
++/* 4. Ensure we use AT&T syntax for the Coherent assembler */
++#undef AS_OPTS
++#define AS_OPTS ""
++
++/*
++ * Local Label Prefix: Coherent 'as' typically handles standard
++ * numeric labels, but we ensure GCC uses 'L' for internal jumps.
++ */
++#undef LOCAL_LABEL_PREFIX
++#define LOCAL_LABEL_PREFIX "L"
++
++/* 6. Disable DWARF2 Exception Handling for vintage COFF targets */
++#undef DWARF2_UNWIND_INFO
++#define DWARF2_UNWIND_INFO 0
++
++/* 7. Completely prevent crtstuff from declaring an ELF exception frame section */
++#undef EH_FRAME_SECTION_NAME
++#undef OBJECT_FORMAT_ELF
++
++/* 8. Bake in Coherent 4.2 default compiler flags.
++ *
++ * CC1_SPEC is prepended to every cc1 invocation by the GCC driver.
++ * User flags on the command line come after and will override these.
++ *
++ *   -ffreestanding      : no hosted-C assumptions; main() is not special,
++ *                         stdlib entry points not assumed to exist
++ *   -malign-functions=1
++ *   -malign-jumps=1
++ *   -malign-loops=1     : ****LOG2**** -- 2^1 = 2-byte alignment, matching
++ *                         binutils' COFF_DEFAULT_SECTION_ALIGNMENT_POWER=1.
++ *                         (3.2.3 spelled this -falign-*=2, in BYTES.)
++ */
++#undef CC1_SPEC
++/* -mno-fp-ret-in-387 is required -- do not drop it.
++ *
++ * MWC cc386 has two return conventions for double types. For software FP mode,
++ * it returns doubles in %edx:%eax. For hardware FP mode (-VNDP), it returns
++ * doubles in %st(0), as the i386 SysV ABI dictates.
++ *
++ * In Coherent 4.2.14, the software FP versions of libc.a and libm.a are 
++ * installed by default.
++ *
++ * This flag makes GCC match that default.      
++ *
++ * ****PASSING doubles was never affected**** -- both conventions push them on
++ * the stack -- which is why sprintf("%.6g", 3.0) always worked and hid this.
++ *
++ * Affects atof, strtod and ALL of libm (sqrt sin cos atan2 pow log exp floor
++ * fabs ldexp frexp modf).
++ *
++ * !!! Known hole in 2.95.3: "(int) f()" where f returns a double can fail to
++ * compile ("Unable to generate reloads", fix:SI of a DF in integer regs).
++ * -O0 is fine.  A compile-time error, not a silent wrong answer.
++ *
++ */
++#define CC1_SPEC \
++  "-ffreestanding -mno-fp-ret-in-387 -malign-functions=1 -malign-jumps=1 -malign-loops=1"
++
++/* 9. Bake in -march=i386 and -mpreferred-stack-boundary=2.
++ *
++ * These use SUBTARGET_OVERRIDE_OPTIONS rather than CC1_SPEC because
++ * they hook into GCC's internal target-option machinery and respect
++ * any override the user supplies on the command line.  2.95.3 honours
++ * SUBTARGET_OVERRIDE_OPTIONS from override_options() (i386.c:261-262).
++ *
++ *   ix86_arch_string                      : controls -march=
++ *   i386_preferred_stack_boundary_string  : controls -mpreferred-stack-boundary=
++ *     ****NOTE the i386_ prefix -- 3.2.3 renamed this to ix86_.****
++ *
++ * The string value "2" encodes log2(boundary), so "2" -> 2^2 = 4 bytes,
++ * the standard SVR3 cdecl 4-byte (dword) stack alignment.  Modern GCC's
++ * 16-byte default causes General Protection Violations at Coherent's
++ * syscall call-gate boundary.
++ */
++#ifdef SUBTARGET_OVERRIDE_OPTIONS
++# undef SUBTARGET_OVERRIDE_OPTIONS
++#endif
++#define SUBTARGET_OVERRIDE_OPTIONS                              \
++  do {                                                          \
++    if (!i386_preferred_stack_boundary_string)                  \
++      i386_preferred_stack_boundary_string = "2";               \
++    if (!ix86_arch_string)                                      \
++      ix86_arch_string = "i386";                                \
++  } while (0)
++
++/* 10. Startfile spec: link crt0.o (process entry) then coh_crtbegin.o.
++ *
++ * coh_crtbegin.o (built from coh-crtbegin.c, installed to libsubdir) provides:
++ *   __EH_FRAME_BEGIN__     : dummy unwind frame marker (no DWARF2 on Coherent)
++ *   __main                 : no-op (satisfies GCC's injected call without
++ *                            pulling in libgcc's __main.o and its
++ *                            __EH_FRAME_BEGIN__ reference)
++ *   __do_global_ctors/dtors: no-ops (no C++ ctors on Coherent COFF)
++ *   _init / _fini          : no-ops called by coh-crt1.s around main()
++ *
++ *
++ * The %s suffix tells the driver to search the standard startfile directories.
++ */
++#undef STARTFILE_SPEC
++#define STARTFILE_SPEC "crt0.o%s coh_crtbegin.o%s"
++
++/*
++ * Coherent has no libg.a and no libc_p.a -- the target lib directory holds
++ * crt0.o and libc.a and nothing else.  The inherited GCC default,
++ *
++ *     %{!shared:%{g*:-lg} %{!p:%{!pg:-lc}}%{p:-lc_p}%{pg:-lc_p}}
++ *
++ * appends -lg for ANY -g flag, so every link done with debugging enabled
++ * failed with "cannot find -lg".  autoconf runs its function probes with
++ * -g -O2, so this silently marked every AC_CHECK_FUNCS result ABSENT.
++ *
++ * -p and -pg now link the ordinary libc rather than failing; no profiling
++ * data will be collected, which is the truthful outcome for a target with
++ * no profiled libc.
++ */
++#undef LIB_SPEC
++#define LIB_SPEC "%{!shared:-lc}"
++
++/* 12. ASM_OUTPUT_ALIGN
++ *
++ * GNU as reads ".align N" on i386 COFF as a byte count, not a log2 value. So
++ * ".align 3" is rejected ("alignment not a power of 2") while ".align 1" and
++ * ".align 4" are accepted.
++ *
++ * GCC 2.95.3's chain is i386-coff.h -> i386/gas.h -> i386/bsd.h.  gas.h:83
++ * overrides ASM_OUTPUT_ALIGN to emit ".balign 1<<LOG" -- but ONLY under
++ * HAVE_GAS_BALIGN_AND_P2ALIGN, which is set by a configure probe that RUNS THE
++ * TARGET ASSEMBLER.  In a cross build that assembler does not exist yet at
++ * configure time, so the probe silently fails (auto-host.h:32 ends up
++ * "/ * #undef HAVE_GAS_BALIGN_AND_P2ALIGN * /") and the definition falls through
++ * to bsd.h:89, which emits the raw ****LOG2**** value:
++ *
++ *     #define ASM_OUTPUT_ALIGN(FILE,LOG)  ... fprintf (FILE, "\t.align %d\n", (LOG))
++ *
++ * GCC then writes a log2 number into a directive the assembler reads as bytes.
++ * Consequences, both real and both silent:
++ *   - functions requested at 2-byte alignment (-malign-functions=1, LOG=1)
++ *     emitted ".align 1" = ****1 byte -- i.e. no alignment at all****;
++ *   - any 8-byte datum (LOG=3) emitted ".align 3", which is not a power of two,
++ *     so the assembler ABORTS -- this is what broke the libgcc2.a build.
++ *
++ * ".p2align" takes an explicit log2 argument and is unambiguous, so pinning it
++ * here makes the output correct regardless of what the probe decided.  It also
++ * matches what the GCC 3.2.3 cross-compiler emits (".p2align 1,,1"), which keeps
++ * the two compilers at genuine alignment parity -- required, because Coherent
++ * COFF uses 2-byte section alignment
++ * (COFF_DEFAULT_SECTION_ALIGNMENT_POWER = 1 in binutils) and 4-byte padding
++ * shifts symbols and breaks relocations.
++ */
++#undef ASM_OUTPUT_ALIGN
++#define ASM_OUTPUT_ALIGN(FILE,LOG)                      \
++  if ((LOG) != 0) fprintf ((FILE), "\t.p2align %d\n", (LOG))
++
++
++/* ---- wchar_t: match Coherent/MWC, not the GCC default ----------------
++ *
++ * Coherent common/_wchar.h declares   typedef unsigned short wchar_t;
++ * i.e. 16-bit UNSIGNED -- MWC was heading for UCS-2, and that header says
++ * so ("likely candidates ... UCS-2 (aka Unicode)").  Amy 2026-08-30:
++ * keep it 16-bit for MEMORY EFFICIENCY on a 16 MB machine, accepting the
++ * 0x66 operand-size prefix that 16-bit operands cost in 32-bit protected
++ * mode.
++ *
++ * Without this, WCHAR_TYPE falls through to cccp.c:689 "int", giving a
++ * 32-bit SIGNED wchar_t -- wrong in BOTH width and signedness, and it
++ * makes sizeof(L"ab") 12 instead of 6.  It also breaks _wchar.h own
++ * stated invariant that wchar_t "should be the size of the compiler
++ * wide-character constants".
++ *
++ * NB -fshort-wchar does NOT exist in GCC 2.95.3 ("cc1: Invalid option"),
++ * and the configure flag --disable-wchar_t is read by NOTHING in the 2.95
++ * or 3.2.3 trees.  This target macro is the only mechanism that works.
++ * Same spelling as config/i386/386bsd.h and cygwin.h.
++ *
++ * Setting this also makes the guard-wrapper race in common/_wchar.h moot:
++ * GCC own stddef.h now emits the SAME type, so include order stops
++ * mattering.
++ */
++#undef  WCHAR_TYPE
++#define WCHAR_TYPE "short unsigned int"
++#undef  WCHAR_TYPE_SIZE
++#define WCHAR_TYPE_SIZE 16
++/* end of coherent.h */
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/config/i386/i386.c gcc-2.95.3/gcc/config/i386/i386.c
+--- gcc-2.95.3-orig/gcc/config/i386/i386.c	Tue Sep  7 00:38:56 1999
++++ gcc-2.95.3/gcc/config/i386/i386.c	Thu Nov 12 12:24:22 2026
+@@ -1366,6 +1366,40 @@
+     }
+ }
+ 
++/* Return 1 if OP is a register the fix_trunc patterns can consume: a
++   floating-point (387) register, or a pseudo that the allocator can put in
++   one.  Hard general registers are REJECTED.
++
++   Why this exists: with -mno-fp-ret-in-387 (Coherent 4.2, where MWC libc
++   returns doubles in %edx:%eax) a function's DFmode return value is a hard
++   general register pair.  The fix_trunc insns accept only "f", and i386 has
++   no DFmode move from a general-register pair into the 387 stack, so if
++   combine folds that pair straight into a fix_trunc insn, reload dies:
++
++       Unable to generate reloads for:
++       (set (reg:SI 0 %eax) (fix:SI (fix:DF (reg:DF 0 %eax))))
++
++   The plain "register_operand" predicate lets that fold happen.  This one
++   does not: the pseudo holding the copied return value stays a pseudo, is
++   allocated to a 387 register to satisfy "f", and its initial copy from
++   %edx:%eax is an ordinary move that reload spills through memory as usual.
++   Trigger was any "(int) f()" / "(long) f()" where f returns double (or
++   float, which returns in EAX), at -O1 and above.  */
++
++int
++fp_reg_or_pseudo_operand (op, mode)
++     register rtx op;
++     enum machine_mode mode;
++{
++  if (! register_operand (op, mode))
++    return 0;
++  if (GET_CODE (op) == SUBREG)
++    op = SUBREG_REG (op);
++  if (GET_CODE (op) != REG)
++    return 0;
++  return (REGNO (op) >= FIRST_PSEUDO_REGISTER || FP_REGNO_P (REGNO (op)));
++}
++
+ /* Return nonzero if OP is a constant shift count small enough to
+    encode into an lea instruction.  */
+ 
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/config/i386/i386.h gcc-2.95.3/gcc/config/i386/i386.h
+--- gcc-2.95.3-orig/gcc/config/i386/i386.h	Sun Apr 25 04:43:49 1999
++++ gcc-2.95.3/gcc/config/i386/i386.h	Thu Nov 12 12:24:22 2026
+@@ -693,8 +693,22 @@
+ /* The casts to int placate a compiler on a microvax,
+    for cross-compiler testing.  */
+ 
++/* Registers 0-3 (%eax %ebx %ecx %edx) accept any mode except when floating
++   values are returned in general registers (-mno-fp-ret-in-387, Coherent 4.2),
++   float-mode PSEUDOS must not be allocated there.  Otherwise regclass sees a
++   tie for the pseudo that receives a double return value (REGISTER_MOVE_COST
++   general<->387 is 10 either way), breaks it toward AD_REGS, and the
++   fix_trunc insns -- whose only constraint is "f" and for which no reload from
++   a general-register pair exists -- die with "Unable to generate reloads".
++   With float modes excluded from general registers the pseudo is allocated to
++   the 387 stack and its copy from %edx:%eaxX is a plain movdf that reload spills
++   through secondary memory.  The hard return register itself is unaffected:
++   HARD_REGNO_MODE_OK governs allocation of pseudos, not hard registers named
++   explicitly by FUNCTION_VALUE.  */
+ #define HARD_REGNO_MODE_OK(REGNO, MODE) \
+-  ((REGNO) < 4 ? 1						\
++  ((REGNO) < 4 ? (TARGET_FLOAT_RETURNS_IN_80387				\
++		  || ((int) GET_MODE_CLASS (MODE) != (int) MODE_FLOAT		\
++		      && (int) GET_MODE_CLASS (MODE) != (int) MODE_COMPLEX_FLOAT)) \
+    : FP_REGNO_P (REGNO)						\
+    ? (((int) GET_MODE_CLASS (MODE) == (int) MODE_FLOAT		\
+        || (int) GET_MODE_CLASS (MODE) == (int) MODE_COMPLEX_FLOAT)	\
+@@ -2719,6 +2733,7 @@
+ extern int standard_80387_constant_p ();
+ extern char *output_move_const_single ();
+ extern int symbolic_operand ();
++extern int fp_reg_or_pseudo_operand ();
+ extern int call_insn_operand ();
+ extern int expander_call_insn_operand ();
+ extern int symbolic_reference_mentioned_p ();
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/config/i386/i386.md gcc-2.95.3/gcc/config/i386/i386.md
+--- gcc-2.95.3-orig/gcc/config/i386/i386.md	Thu Jan 25 07:03:31 2001
++++ gcc-2.95.3/gcc/config/i386/i386.md	Thu Nov 12 12:24:22 2026
+@@ -2698,7 +2698,7 @@
+ 
+ (define_expand "fix_truncsfsi2"
+   [(parallel [(set (match_operand:SI 0 "nonimmediate_operand" "")
+-		   (fix:SI (fix:SF (match_operand:SF 1 "register_operand" ""))))
++		   (fix:SI (fix:SF (match_operand:SF 1 "fp_reg_or_pseudo_operand" ""))))
+ 	      (clobber (match_dup 2))
+ 	      (clobber (match_dup 3))
+ 	      (clobber (match_dup 4))
+@@ -2713,7 +2713,7 @@
+ 
+ (define_insn ""
+   [(set (match_operand:SI 0 "nonimmediate_operand" "=m,!&r")
+-	(fix:SI (fix:SF (match_operand:SF 1 "register_operand" "f,f"))))
++	(fix:SI (fix:SF (match_operand:SF 1 "fp_reg_or_pseudo_operand" "f,f"))))
+    (clobber (match_operand:HI 2 "memory_operand" "m,m"))
+    (clobber (match_operand:HI 3 "memory_operand" "m,m"))
+    (clobber (match_operand:SI 4 "memory_operand" "m,m"))
+@@ -2724,7 +2724,7 @@
+ 
+ (define_expand "fix_truncsfdi2"
+   [(parallel [(set (match_operand:DI 0 "nonimmediate_operand" "")
+-		   (fix:DI (fix:SF (match_operand:SF 1 "register_operand" ""))))
++		   (fix:DI (fix:SF (match_operand:SF 1 "fp_reg_or_pseudo_operand" ""))))
+ 	      (clobber (match_dup 1))
+ 	      (clobber (match_dup 2))
+ 	      (clobber (match_dup 3))
+@@ -2741,7 +2741,7 @@
+ 
+ (define_insn ""
+   [(set (match_operand:DI 0 "nonimmediate_operand" "=m,!&r")
+-	(fix:DI (fix:SF (match_operand:SF 1 "register_operand" "f,f"))))
++	(fix:DI (fix:SF (match_operand:SF 1 "fp_reg_or_pseudo_operand" "f,f"))))
+    (clobber (match_dup 1))
+    (clobber (match_operand:HI 2 "memory_operand" "m,m"))
+    (clobber (match_operand:HI 3 "memory_operand" "m,m"))
+@@ -2753,7 +2753,7 @@
+ 
+ (define_expand "fix_truncdfsi2"
+   [(parallel [(set (match_operand:SI 0 "nonimmediate_operand" "")
+-		   (fix:SI (fix:DF (match_operand:DF 1 "register_operand" ""))))
++		   (fix:SI (fix:DF (match_operand:DF 1 "fp_reg_or_pseudo_operand" ""))))
+ 	      (clobber (match_dup 2))
+ 	      (clobber (match_dup 3))
+ 	      (clobber (match_dup 4))
+@@ -2768,7 +2768,7 @@
+ 
+ (define_insn ""
+   [(set (match_operand:SI 0 "nonimmediate_operand" "=m,!&r")
+-	(fix:SI (fix:DF (match_operand:DF 1 "register_operand" "f,f"))))
++	(fix:SI (fix:DF (match_operand:DF 1 "fp_reg_or_pseudo_operand" "f,f"))))
+    (clobber (match_operand:HI 2 "memory_operand" "m,m"))
+    (clobber (match_operand:HI 3 "memory_operand" "m,m"))
+    (clobber (match_operand:SI 4 "memory_operand" "m,m"))
+@@ -2779,7 +2779,7 @@
+ 
+ (define_expand "fix_truncdfdi2"
+   [(parallel [(set (match_operand:DI 0 "nonimmediate_operand" "")
+-		   (fix:DI (fix:DF (match_operand:DF 1 "register_operand" ""))))
++		   (fix:DI (fix:DF (match_operand:DF 1 "fp_reg_or_pseudo_operand" ""))))
+ 	      (clobber (match_dup 1))
+ 	      (clobber (match_dup 2))
+ 	      (clobber (match_dup 3))
+@@ -2796,7 +2796,7 @@
+ 
+ (define_insn ""
+   [(set (match_operand:DI 0 "nonimmediate_operand" "=m,!&r")
+-	(fix:DI (fix:DF (match_operand:DF 1 "register_operand" "f,f"))))
++	(fix:DI (fix:DF (match_operand:DF 1 "fp_reg_or_pseudo_operand" "f,f"))))
+    (clobber (match_dup 1))
+    (clobber (match_operand:HI 2 "memory_operand" "m,m"))
+    (clobber (match_operand:HI 3 "memory_operand" "m,m"))
+@@ -2808,7 +2808,7 @@
+ 
+ (define_expand "fix_truncxfsi2"
+   [(parallel [(set (match_operand:SI 0 "nonimmediate_operand" "")
+-		   (fix:SI (fix:XF (match_operand:XF 1 "register_operand" ""))))
++		   (fix:SI (fix:XF (match_operand:XF 1 "fp_reg_or_pseudo_operand" ""))))
+ 	      (clobber (match_dup 2))
+ 	      (clobber (match_dup 3))
+ 	      (clobber (match_dup 4))
+@@ -2823,7 +2823,7 @@
+ 
+ (define_insn ""
+   [(set (match_operand:SI 0 "nonimmediate_operand" "=m,!&r")
+-	(fix:SI (fix:XF (match_operand:XF 1 "register_operand" "f,f"))))
++	(fix:SI (fix:XF (match_operand:XF 1 "fp_reg_or_pseudo_operand" "f,f"))))
+    (clobber (match_operand:HI 2 "memory_operand" "m,m"))
+    (clobber (match_operand:HI 3 "memory_operand" "m,m"))
+    (clobber (match_operand:SI 4 "memory_operand" "m,m"))
+@@ -2834,7 +2834,7 @@
+ 
+ (define_expand "fix_truncxfdi2"
+   [(parallel [(set (match_operand:DI 0 "nonimmediate_operand" "")
+-		   (fix:DI (fix:XF (match_operand:XF 1 "register_operand" ""))))
++		   (fix:DI (fix:XF (match_operand:XF 1 "fp_reg_or_pseudo_operand" ""))))
+ 	      (clobber (match_dup 1))
+ 	      (clobber (match_dup 2))
+ 	      (clobber (match_dup 3))
+@@ -2851,7 +2851,7 @@
+ 
+ (define_insn ""
+   [(set (match_operand:DI 0 "nonimmediate_operand" "=m,!&r")
+-	(fix:DI (fix:XF (match_operand:XF 1 "register_operand" "f,f"))))
++	(fix:DI (fix:XF (match_operand:XF 1 "fp_reg_or_pseudo_operand" "f,f"))))
+    (clobber (match_dup 1))
+    (clobber (match_operand:HI 2 "memory_operand" "m,m"))
+    (clobber (match_operand:HI 3 "memory_operand" "m,m"))
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/config/i386/t-coherent gcc-2.95.3/gcc/config/i386/t-coherent
+--- gcc-2.95.3-orig/gcc/config/i386/t-coherent	Wed Dec 31 17:00:00 1969
++++ gcc-2.95.3/gcc/config/i386/t-coherent	Thu Nov 12 12:25:17 2026
+@@ -0,0 +1,97 @@
++# gcc/config/i386/t-coherent  -- GCC 2.95.3, i386-pc-coherent
++#
++# This file was back-ported from the GCC 3.2.3 cross-compiler for Coherent. These
++# deviations from that version were required:
++#
++# 1. Alignment (REQUIRED)
++# GCC 3.2.3 uses -falign-{functions,jumps,loops}=2 to set a two byte alignment.
++# GCC 2.95 uses -malign-*=N where N is a LOG2 value, so 2 bytes is -malign-*=1. The
++# -falign- forms are ignored.  
++#
++# The 2-byte alignment is required as it matches binutils' setting for
++# COFF_DEFAULT_SECTION_ALIGNMENT_POWER=1 for Coherent, and 4-byte padding shifts
++# symbols and breaks COFF relocations.
++
++COHERENT_FLAGS = -march=i386 -mpreferred-stack-boundary=2 \
++                 -ffreestanding -mno-fp-ret-in-387 \
++                 -malign-functions=1 -malign-jumps=1 -malign-loops=1 \
++                 -Os -fno-exceptions
++
++# Don't use -fno-rtti.  It is a C++-only option and these flags compile C
++# (libgcc2.c, crtstuff.c), so it changes nothing -- while breaking hosts
++# whose compiler rejects an unknown C++ flag, e.g. the GCC 2.95.4 that
++# FreeBSD 4.11 ships.
++
++# 2. Cross-compile flag (REQUIRED)
++# GCC assumes a cross-compiler has no target libc available when libgcc is
++# built, and so compiles out every libgcc routine that needs one. We build
++# against the real Coherent libc in $prefix/i386-pc-coherent/lib. If you
++# omit -UCROSS_COMPILE, you will encounter link errors such as:
++#    undefined reference to `__eprintf'
++# while libgcc.a contains a _eprintf.o holding no symbols at all.
++#
++# libgcc2.c:63 contains:
++#
++#     /* In a cross-compilation situation, default to inhibiting compilation
++#        of routines that use libc.  */
++#     #if defined(CROSS_COMPILE) && !defined(inhibit_libc)
++#     #define inhibit_libc
++#     #endif
++#
++# CROSS_COMPILE is referenced nowhere else in libgcc2.c, so undefining it for
++# these compiles is safe and simply restores the libc-using routines.
++TARGET_LIBGCC2_CFLAGS = $(COHERENT_FLAGS) -UCROSS_COMPILE
++CRTSTUFF_T_CFLAGS     = $(COHERENT_FLAGS)
++
++# 3. Remove GCC's exit (REQUIRED)
++#
++# libgcc2.c's L_exit defines its own exit():
++#
++#     exit (status) { __do_global_dtors (); _cleanup (); _exit (status); }
++#
++# GCC's link spec searches -lgcc BEFORE -lc, so that definition preempts
++# Coherent's own exit() from libc.a(exit.o), which does:
++#
++#     run the atexit chain -> _finish () -> _exit ()
++#
++# Coherent uses _finish to flush buffered stdout contents. Skipping it results
++# in the loss of data unless the program explicitly fflush/fclose'd it. For a
++# line-buffered output like tty, the output appears as it is produced. For a
++# redirected output, the output only appears at the end.
++#
++# We have no C++ global destructors (C only, and coh_crtbegin.o's
++# __do_global_dtors is a no-op), so libgcc's exit() buys us nothing and costs
++# correct C exit semantics.  Dropping _exit makes libc's exit() win.
++#
++# The list below is gcc/Makefile.in:729-737 verbatim, MINUS _exit.
++LIB2FUNCS = _muldi3 _divdi3 _moddi3 _udivdi3 _umoddi3 _negdi2 \
++     _lshrdi3 _ashldi3 _ashrdi3 _ffsdi2 \
++    _udiv_w_sdiv _udivmoddi4 _cmpdi2 _ucmpdi2 _floatdidf _floatdisf \
++    _fixunsdfsi _fixunssfsi _fixunsdfdi _fixdfdi _fixunssfdi _fixsfdi \
++    _fixxfdi _fixunsxfdi _floatdixf _fixunsxfsi \
++    _fixtfdi _fixunstfdi _floatditf \
++    __gcc_bcmp _varargs __dummy _eprintf \
++    _bb _shtab _clear_cache _trampoline __main \
++    _ctors _pure
++
++# 4. coh_crtbegin.o -- Coherent COFF crtbegin replacement.
++#
++# Named coh_crtbegin.o (not crtbegin.o) to avoid triggering GCC's standard
++# Makefile.in rule that compiles crtstuff.c -DCRT_BEGIN.  That rule is defined
++# after the include of this file, so it would override any crtbegin.o recipe
++# defined here.
++#
++# EXTRA_PARTS causes the GCC Makefile to build this and install it into
++# $(libsubdir) = lib/gcc-lib/i386-pc-coherent/2.95.3/.
++# STARTFILE_SPEC in coherent.h references it as coh_crtbegin.o%s.
++
++EXTRA_PARTS = coh_crtbegin.o
++
++coh_crtbegin.o: $(srcdir)/config/i386/coh-crtbegin.c $(GCC_PASSES)
++	$(GCC_FOR_TARGET) $(CRTSTUFF_T_CFLAGS) \
++	  -c $(srcdir)/config/i386/coh-crtbegin.c -o coh_crtbegin.o
++
++# 5. fixproto
++# Don't run fixproto: it freezes prototype-"fixed" copies of curses.h and
++# time.h into gcc-lib/include, where they shadow sys-include.
++STMP_FIXPROTO =
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/config/i386/xm-coherent.h gcc-2.95.3/gcc/config/i386/xm-coherent.h
+--- gcc-2.95.3-orig/gcc/config/i386/xm-coherent.h	Wed Dec 31 17:00:00 1969
++++ gcc-2.95.3/gcc/config/i386/xm-coherent.h	Thu Nov 12 12:24:22 2026
+@@ -0,0 +1,64 @@
++/* Configuration for GCC *hosted on* Coherent 4.2 (i386, SVR3 derivative).
++
++   Coherent had only ever been a TARGET for this compiler, never a HOST, so
++   no xm- header existed and the host fell back to the generic i386/xm-i386.h.
++   That silently omitted USG, which GCC uses to select the System V variants
++   of several host-side interfaces:
++
++     getpwd.c  Without USG (or POSIX), getpwd.c does
++                   #define getcwd(buf,len) getwd(buf)
++               and the link fails with "undefined reference to getwd".
++               Coherent libc exports getcwd(); its getwd.o exports only the
++               private _getwd, consumed internally by getcwd.o.  So the BSD
++               path cannot link, and the System V path is also the correct
++               one: getcwd() is the supported public interface.
++
++     toplev.c  Timing via times() and sysconf (_SC_CLK_TCK); both are present
++               in Coherent libc (times.o, sysconf.o).
++
++     toplev.c  Re-arms the SIGFPE handler after delivery.  This is REQUIRED
++               here, not merely harmless: System V signal() resets the
++               disposition to SIG_DFL on delivery, so without the re-arm a
++               second floating-point trap would kill the compiler.
++
++     toplev.c  Uses "ps -l" rather than BSD "ps v" in its debug dump path;
++               Coherent's ps is System V style.
++
++   dbxout.c, final.c and sdbout.c also test USG, but only to decide whether
++   to include <stab.h> / <syms.h>; those paths are already excluded here by
++   CROSS_COMPILE.  */
++
++#define USG
++
++/* Coherent 4.2 provides the POSIX directory interface in <dirent.h> and has
++   no BSD <sys/dir.h>.  protoize.c selects between them on POSIX:
++
++       #if defined(POSIX) || defined(CONCURRENT)
++       #include <dirent.h>
++       #else
++       #include <sys/dir.h>
++       #endif
++
++   Without POSIX the build fails with "sys/dir.h: No such file or directory".
++   POSIX also makes protoize.c use <signal.h> rather than hand-rolled
++   declarations of stat/__flsbuf, which is correct here.
++
++   POSIX is tested in only one other place that matters, dwarfout.c, and there
++   it is inside #if defined (DWARF_TIMESTAMPS), which this target does not
++   define -- so it is inert.  getpwd.c accepts either POSIX or USG.  */
++
++#define POSIX
++
++/* Coherent libc has neither strsignal() nor sys_siglist[]; it provides an
++   array called signame[] instead.  collect2.c's my_strsignal() therefore
++   falls through to sys_siglist[] and fails to link.
++
++   libiberty supplies strsignal() (T strsignal) and collect2 already links
++   libiberty.a, so selecting the strsignal path resolves cleanly and gives
++   real signal names.  libiberty's own sys_siglist is a *local* symbol, which
++   is why the linker cannot satisfy the sys_siglist reference from it.
++
++   (The alternative, NO_SYS_SIGLIST, also links but degrades every signal
++   report to "Unknown signal N".)  */
++
++#define HAVE_STRSIGNAL
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/configure gcc-2.95.3/gcc/configure
+--- gcc-2.95.3-orig/gcc/configure	Fri Mar 16 07:13:48 2001
++++ gcc-2.95.3/gcc/configure	Thu Nov 12 12:24:22 2026
+@@ -3577,6 +3577,12 @@
+ 		# we need collect2 until our bug is fixed...
+ 		use_collect2=yes
+ 		;;
++	i[34567]86-pc-coherent*)
++		tm_file="i386/i386-coff.h i386/coherent.h"
++		tmake_file="i386/t-i386bare i386/t-coherent"
++		xm_file="${xm_file} i386/xm-coherent.h"
++		use_collect2=yes
++		;;
+ 	i[34567]86-*-coff*)
+ 		tm_file=i386/i386-coff.h
+ 		tmake_file=i386/t-i386bare
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/configure.in gcc-2.95.3/gcc/configure.in
+--- gcc-2.95.3-orig/gcc/configure.in	Thu Jan 25 07:03:02 2001
++++ gcc-2.95.3/gcc/configure.in	Thu Nov 12 12:24:22 2026
+@@ -1184,6 +1184,14 @@
+ 		use_collect2=yes
+ 		;;
+ changequote(,)dnl
++	i[34567]86-pc-coherent*)	# Coherent 4.2 (MWC), i386 SVR3-variant COFF
++changequote([,])dnl
++		tm_file="i386/i386-coff.h i386/coherent.h"
++		tmake_file="i386/t-i386bare i386/t-coherent"
++		xm_file="${xm_file} i386/xm-coherent.h"
++		use_collect2=yes
++		;;
++changequote(,)dnl
+ 	i[34567]86-*-coff*)
+ changequote([,])dnl
+ 		tm_file=i386/i386-coff.h
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/fixinc/mkfixinc.sh gcc-2.95.3/gcc/fixinc/mkfixinc.sh
+--- gcc-2.95.3-orig/gcc/fixinc/mkfixinc.sh	Fri May 14 19:21:35 1999
++++ gcc-2.95.3/gcc/fixinc/mkfixinc.sh	Thu Nov 12 12:24:22 2026
+@@ -82,6 +82,7 @@
+ 	*-*-linux-gnu* | \
+ 	*-*-gnu* | \
+ 	i[34567]86-moss-msdos* | i[34567]86-*-moss* | \
++	i[34567]86-*-coherent* | \
+ 	i[34567]86-*-osf1* | \
+ 	i[34567]86-*-win32 | \
+ 	i[34567]86-*-pe | i[34567]86-*-cygwin* | \
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/ginclude/stddef.h gcc-2.95.3/gcc/ginclude/stddef.h
+--- gcc-2.95.3-orig/gcc/ginclude/stddef.h	Wed Dec 16 14:19:25 1998
++++ gcc-2.95.3/gcc/ginclude/stddef.h	Thu Nov 12 12:24:22 2026
+@@ -162,7 +162,15 @@
+ #define ___int_size_t_h
+ #define _GCC_SIZE_T
+ #define _SIZET_
++#ifndef __COHERENT__
++/* Coherent's own headers typedef "__size_t" (common/__size.h) and use it in
++   prototypes.  Defining it here as an empty guard erases every later use --
++   "typedef unsigned __size_t;" becomes an empty declaration and prototypes
++   in <poll.h>, <sys/msg.h>, <sys/sem.h>, <sys/io.h> fail to parse whenever
++   this header is seen first.  The other guards above still mark size_t as
++   defined, and nothing on Coherent tests plain __size_t.  2026-09-24.  */
+ #define __size_t
++#endif
+ #ifndef __SIZE_TYPE__
+ #define __SIZE_TYPE__ long unsigned int
+ #endif
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/reload1.c gcc-2.95.3/gcc/reload1.c
+--- gcc-2.95.3-orig/gcc/reload1.c	Thu Jan 25 07:03:21 2001
++++ gcc-2.95.3/gcc/reload1.c	Thu Nov 12 12:24:22 2026
+@@ -4278,9 +4278,6 @@
+ 			    spill_reg_order);
+ 	    }
+ 
+-	  if (num_eliminable && chain->need_elim)
+-	    update_eliminable_offsets ();
+-
+ 	  if (n_reloads > 0)
+ 	    {
+ 	      rtx next = NEXT_INSN (insn);
+@@ -4327,6 +4324,10 @@
+ 		      NOTE_LINE_NUMBER (p) = NOTE_INSN_DELETED;
+ 		    }
+ 	    }
++
++	  if (num_eliminable && chain->need_elim)
++	    update_eliminable_offsets ();
++
+ 	  /* Any previously reloaded spilled pseudo reg, stored in this insn,
+ 	     is no longer validly lying around to save a future reload.
+ 	     Note that this does not detect pseudos that were reloaded
+@@ -8071,7 +8072,9 @@
+     }
+   n_occurrences = count_occurrences (PATTERN (insn), reg);
+   if (substed)
+-    n_occurrences += count_occurrences (PATTERN (insn), substed);
++    n_occurrences += count_occurrences (PATTERN (insn),
++					eliminate_regs (substed, 0,
++							NULL_RTX));
+   if (n_occurrences > n_inherited)
+     return;
+ 
+@@ -9967,6 +9970,21 @@
+ 	}
+       break;
+ 
++    case USE:
++      /* If this is the USE of a return value, we can't change it.  */
++      if (GET_CODE (XEXP (x, 0)) == REG && REG_FUNCTION_VALUE_P (XEXP (x, 0)))
++	{
++	/* Mark the return register as used in an unknown fashion.  */
++	  rtx reg = XEXP (x, 0);
++	  int regno = REGNO (reg);
++	  int nregs = HARD_REGNO_NREGS (regno, GET_MODE (reg));
++
++	  while (--nregs >= 0)
++	    reg_state[regno + nregs].use_index = -1;
++	  return;
++	}
++      break;
++
+     case CLOBBER:
+       if (GET_CODE (SET_DEST (x)) == REG)
+ 	return;
+@@ -9983,11 +10001,22 @@
+       {
+ 	int regno = REGNO (x);
+ 	int use_index;
++	int nregs;
+ 
+ 	/* Some spurious USEs of pseudo registers might remain.
+ 	   Just ignore them.  */
+ 	if (regno >= FIRST_PSEUDO_REGISTER)
+ 	  return;
++
++	nregs = HARD_REGNO_NREGS (regno, GET_MODE (x));
++
++	/* We can't substitute into multi-hard-reg uses.  */
++	if (nregs > 1)
++	  {
++	    while (--nregs >= 0)
++	      reg_state[regno + nregs].use_index = -1;
++	    return;
++	  }
+ 
+ 	/* If this register is already used in some unknown fashion, we
+ 	   can't do anything.
+diff -ruN -x *.pre* -x *.orig -x *.rej -x *.bak* gcc-2.95.3-orig/gcc/sdbout.c gcc-2.95.3/gcc/sdbout.c
+--- gcc-2.95.3-orig/gcc/sdbout.c	Sun Apr 18 06:09:29 1999
++++ gcc-2.95.3/gcc/sdbout.c	Thu Nov 12 12:24:22 2026
+@@ -59,7 +59,13 @@
+    supply usable syms.h include files.  Which syms.h file to use is a
+    target parameter so don't use the native one if we're cross compiling.  */
+ 
+-#if defined(USG) && !defined(MIPS) && !defined (hpux) && !defined(_WIN32) && !defined(__linux__) && !defined(__INTERIX) && !defined(CROSS_COMPILE)
++/* Coherent 4.2 supplies no <syms.h>: its COFF definitions live in <coff.h>,
++   which lacks the storage classes sdbout.c needs (C_EXT, C_STAT, C_AUTO,
++   C_BLOCK, ...).  It is exactly the case the comment above describes, so
++   use GCC own gsyms.h.  NB CROSS_COMPILE is NOT defined in a Canadian
++   cross whose host == target, which is why that test does not cover us.  */
++#if defined(USG) && !defined(MIPS) && !defined (hpux) && !defined(_WIN32) && !defined(__linux__) && !defined(__INTERIX) && !defined(CROSS_COMPILE) \
++    && !defined(__COHERENT__)
+ #include <syms.h>
+ /* Use T_INT if we don't have T_VOID.  */
+ #ifndef T_VOID
