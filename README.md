@@ -14,7 +14,7 @@ export PATH=$PATH:$PREFIX/bin
 
 tar -xvjf gcc-2.95.3.tar.bz2
 cd ~/gcc-2.95.3
-patch -p1 -E < ~/gcc-2.95.3.20261108.diff
+patch -p1 -E < ~/gcc-2.95.3.diff
 touch ~/gcc-2.95.3/gcc/cstamp-h.in
 
 cd $PREFIX/i386-pc-coherent
